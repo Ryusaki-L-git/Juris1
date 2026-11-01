@@ -472,6 +472,16 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    match /purchased_balances/{docId} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /balance_ledger/{entryId} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
     // Everything not explicitly listed above is denied by default.
   }
 }

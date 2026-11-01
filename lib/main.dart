@@ -31,6 +31,8 @@ import 'screens/reminders/reminders_list_screen.dart';
 import 'screens/settings/app_settings_screen.dart';
 import 'screens/settings/cloud_storage_screen.dart';
 import 'screens/settings/upgrade_prompt_screen.dart';
+import 'screens/quotations/my_quotations_screen.dart';
+import 'screens/quotations/quotation_detail_screen.dart';
 import 'screens/clients/client_list_screen.dart';
 import 'screens/support/help_support_screen.dart';
 import 'screens/team/team_entry_screen.dart';
@@ -331,6 +333,21 @@ class MyApp extends StatelessWidget {
                 child: WindowsUpgradeScreen(),
               )
             : const UpgradePromptScreen(),
+        '/my_quotations': (context) => defaultTargetPlatform == TargetPlatform.windows
+            ? const WindowsDesktopShell(
+                activeRoute: '/settings',
+                child: MyQuotationsScreen(),
+              )
+            : const MyQuotationsScreen(),
+        '/quotation_detail': (context) {
+          final quoteId = ModalRoute.of(context)?.settings.arguments as String? ?? '';
+          return defaultTargetPlatform == TargetPlatform.windows
+              ? WindowsDesktopShell(
+                  activeRoute: '/settings',
+                  child: QuotationDetailScreen(quoteId: quoteId),
+                )
+              : QuotationDetailScreen(quoteId: quoteId);
+        },
         '/notifications': (context) =>
             defaultTargetPlatform == TargetPlatform.windows
             ? const WindowsDesktopShell(

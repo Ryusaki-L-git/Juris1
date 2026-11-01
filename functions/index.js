@@ -1072,3 +1072,65 @@ exports.adminExpireQuotations = onCall({ cors: true }, async (request) => {
 	await db.collection("admin_audit_log").add({ actorUid: request.auth.uid, action: "expire_quotations", at: nowTs(), details: { count } });
 	return { expired: count };
 });
+
+exports.adminReviseQuotation = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { quoteId, revisedTerms, revisedRequest } = request.data || {};
+	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
+	const ref = db.collection("quotations").doc(quoteId);
+	const snap = await ref.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Quotation not found.");
+	const original = snap.data();
+	const newRef = db.collection("quotations").doc();
+	const newVersion = (original.quoteVersion || 1) + 1;
+	const newDoc = {
+		customerUid: original.customerUid,
+		type: original.type,
+		status: "draft",
+		requested: (revisedRequest && typeof revisedRequest === "object") ? revisedRequest : (original.requested || {}),
+		createdAt: nowTs(),
+		updatedAt: nowTs(),
+		predecessorQuoteId: quoteId,
+		quoteVersion: newVersion,
+		approvedTerms: (revisedTerms && typeof revisedTerms === "object") ? revisedTerms : (original.approvedTerms || null),
+		transitionHistory: [{ from: null, to: "draft", actorUid: request.auth.uid, at: nowTs(), reason: "admin_revision" }],
+	};
+	if (newDoc.approvedTerms) {
+		if (typeof newDoc.approvedTerms.pricePaise !== "number" || !Number.isInteger(newDoc.approvedTerms.pricePaise) || newDoc.approvedTerms.pricePaise < 0) {
+			throw new HttpsError("invalid-argument", "pricePaise must be non-negative integer");
+		}
+	}
+	const batch = db.batch();
+	batch.set(newRef, newDoc);
+	batch.update(ref, { supersededBy: newRef.id, updatedAt: nowTs() });
+	batch.set(db.collection("admin_audit_log").doc(), { actorUid: request.auth.uid, action: "revise_quotation", targetId: quoteId, at: nowTs(), details: { newQuoteId: newRef.id, version: newVersion } });
+	await batch.commit();
+	return { quoteId: newRef.id, predecessorQuoteId: quoteId, version: newVersion, status: "draft" };
+});
+
+
+const { validateCurrency, creditPurchasedBalance, getPurchasedBalance } = require("./purchased_balance_ledger");
+
+exports.getPurchasedBalances = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	const caseTokens = await getPurchasedBalance(db, uid, "case_tokens");
+	const jurisCredits = await getPurchasedBalance(db, uid, "juris_credits");
+	return { uid, caseTokens, jurisCredits };
+});
+
+// Owner-only: credit a purchased balance (future verified payment event).
+// Ordinary users cannot invoke. Idempotent by idempotencyKey.
+exports.adminCreditPurchasedBalance = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { uid, currency, amount, reference, idempotencyKey } = request.data || {};
+	if (!uid || typeof uid !== "string") throw new HttpsError("invalid-argument", "uid required");
+	if (!validateCurrency(currency)) throw new HttpsError("invalid-argument", "invalid currency");
+	if (typeof amount !== "number" || !Number.isInteger(amount) || amount <= 0) throw new HttpsError("invalid-argument", "amount must be positive integer");
+	if (!reference || typeof reference !== "string") throw new HttpsError("invalid-argument", "reference required");
+	if (!idempotencyKey || typeof idempotencyKey !== "string") throw new HttpsError("invalid-argument", "idempotencyKey required");
+	const result = await creditPurchasedBalance(db, { uid, currency, amount, reference, actorUid: request.auth.uid, idempotencyKey });
+	await db.collection("admin_audit_log").add({ actorUid: request.auth.uid, action: "credit_purchased_balance", targetId: uid, at: nowTs(), details: { currency, amount, reference, idempotencyKey, credited: result.credited } });
+	return result;
+});
+
