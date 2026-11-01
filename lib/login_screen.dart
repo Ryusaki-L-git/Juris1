@@ -326,7 +326,8 @@ class _LoginScreenState extends State<LoginScreen>
                               ),
                             ],
                           )
-                        : Row(
+                        : IntrinsicHeight(
+                            child: Row(
                             // The desktop login sits inside a vertical
                             // SingleChildScrollView, whose height is unbounded.
                             // Stretching vertically here requests infinite height
@@ -356,11 +357,12 @@ class _LoginScreenState extends State<LoginScreen>
                               ),
                             ],
                           ),
-                  ),
+                          ),
                 ),
-              ),
-            );
-          },
+               ),
+               ),
+             );
+           },
         ),
       ),
     );
