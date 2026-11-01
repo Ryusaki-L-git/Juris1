@@ -1328,3 +1328,80 @@ exports.adminSendNotification = onCall({ cors: true }, async (request) => {
 	return result;
 });
 
+
+// ---- Support ticket administration (Module 3) ----
+
+exports.adminListSupportTickets = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { status, limit: rawLimit } = request.data || {};
+	const limit = Math.min(Math.max(Number(rawLimit) || 50, 1), 200);
+	let q = db.collectionGroup("tickets").orderBy("createdAt", "desc").limit(limit);
+	if (status && typeof status === "string") {
+		q = db.collectionGroup("tickets").where("status", "==", status).orderBy("createdAt", "desc").limit(limit);
+	}
+	const snap = await q.get();
+	return { tickets: snap.docs.map((d) => ({ id: d.id, path: d.ref.path, ...d.data() })) };
+});
+
+exports.adminGetSupportTicket = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { uid, ticketId } = request.data || {};
+	if (!uid || !ticketId || typeof uid !== "string" || typeof ticketId !== "string") throw new HttpsError("invalid-argument", "uid and ticketId required");
+	const ticketRef = db.collection("support_requests").doc(uid).collection("tickets").doc(ticketId);
+	const snap = await ticketRef.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Ticket not found.");
+	const replies = await ticketRef.collection("replies").orderBy("createdAt", "asc").get();
+	return { ticket: { id: snap.id, ...snap.data() }, replies: replies.docs.map((d) => ({ id: d.id, ...d.data() })) };
+});
+
+exports.adminReplySupportTicket = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { uid, ticketId, message } = request.data || {};
+	if (!uid || !ticketId || typeof uid !== "string" || typeof ticketId !== "string") throw new HttpsError("invalid-argument", "uid and ticketId required");
+	if (!message || typeof message !== "string" || message.trim().length === 0) throw new HttpsError("invalid-argument", "message required");
+	const ticketRef = db.collection("support_requests").doc(uid).collection("tickets").doc(ticketId);
+	const snap = await ticketRef.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Ticket not found.");
+	const replyRef = ticketRef.collection("replies").doc();
+	const batch = db.batch();
+	batch.set(replyRef, { senderUid: request.auth.uid, senderRole: "admin", message: message.trim(), createdAt: nowTs() });
+	batch.update(ticketRef, { status: "awaiting_user", updatedAt: nowTs() });
+	batch.set(db.collection("admin_audit_log").doc(), { actorUid: request.auth.uid, action: "reply_support_ticket", targetId: ticketId, at: nowTs(), details: { uid } });
+	await batch.commit();
+	// Notify the customer.
+	await sendNotification(db, { recipientUid: uid, type: "ticket_reply", title: "Support reply", body: message.trim().slice(0, 200), metadata: { ticketId }, idempotencyKey: "ticket-reply-" + replyRef.id, actorUid: request.auth.uid });
+	return { replyId: replyRef.id, ticketId };
+});
+
+exports.adminUpdateSupportTicketStatus = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { uid, ticketId, status } = request.data || {};
+	if (!uid || !ticketId || typeof uid !== "string" || typeof ticketId !== "string") throw new HttpsError("invalid-argument", "uid and ticketId required");
+	const valid = ["pending", "open", "under_review", "awaiting_user", "resolved", "closed"];
+	if (!valid.includes(status)) throw new HttpsError("invalid-argument", "invalid status");
+	const ticketRef = db.collection("support_requests").doc(uid).collection("tickets").doc(ticketId);
+	const snap = await ticketRef.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Ticket not found.");
+	const batch = db.batch();
+	batch.update(ticketRef, { status, updatedAt: nowTs() });
+	batch.set(db.collection("admin_audit_log").doc(), { actorUid: request.auth.uid, action: "update_support_ticket_status", targetId: ticketId, at: nowTs(), details: { uid, status } });
+	await batch.commit();
+	return { ticketId, status };
+});
+
+exports.adminUpdateSupportTicketPriority = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { uid, ticketId, priority } = request.data || {};
+	if (!uid || !ticketId || typeof uid !== "string" || typeof ticketId !== "string") throw new HttpsError("invalid-argument", "uid and ticketId required");
+	const valid = ["low", "normal", "high", "urgent"];
+	if (!valid.includes(priority)) throw new HttpsError("invalid-argument", "invalid priority");
+	const ticketRef = db.collection("support_requests").doc(uid).collection("tickets").doc(ticketId);
+	const snap = await ticketRef.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Ticket not found.");
+	const batch = db.batch();
+	batch.update(ticketRef, { priority, updatedAt: nowTs() });
+	batch.set(db.collection("admin_audit_log").doc(), { actorUid: request.auth.uid, action: "update_support_ticket_priority", targetId: ticketId, at: nowTs(), details: { uid, priority } });
+	await batch.commit();
+	return { ticketId, priority };
+});
+
