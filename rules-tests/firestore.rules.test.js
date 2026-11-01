@@ -101,14 +101,16 @@ test("case owner and CNR identity cannot be reassigned by a client update", asyn
 });
 
 test("a stale legacy userId cannot expose a case owned by another advocate", async () => {
+  let dbA, dbB;
   await testEnv.withSecurityRulesDisabled(async (context) => {
-    await setDoc(doc(context.firestore(), "users/user-a"), {
+    const db = context.firestore();
+    await setDoc(doc(db, "users/user-a"), {
       subscription: { tier: "cloud_subscriber" },
     });
-    await setDoc(doc(context.firestore(), "users/user-b"), {
+    await setDoc(doc(db, "users/user-b"), {
       subscription: { tier: "cloud_subscriber" },
     });
-    await setDoc(doc(context.firestore(), "cases/legacy-mismatched-owner"), {
+    await setDoc(doc(db, "cases/legacy-mismatched-owner"), {
       ownerUid: "user-a",
       userId: "user-b",
       cuid: CNR,
@@ -118,10 +120,9 @@ test("a stale legacy userId cannot expose a case owned by another advocate", asy
       caseTitle: "Owner A confidential case",
       clientName: "Private client A",
     });
+    dbA = testEnv.authenticatedContext("user-a").firestore();
+    dbB = testEnv.authenticatedContext("user-b").firestore();
   });
-
-  const dbA = testEnv.authenticatedContext("user-a").firestore();
-  const dbB = testEnv.authenticatedContext("user-b").firestore();
   await assertSucceeds(getDoc(doc(dbA, "cases/legacy-mismatched-owner")));
   await assertFails(getDoc(doc(dbB, "cases/legacy-mismatched-owner")));
 });
