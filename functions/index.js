@@ -741,6 +741,7 @@ function nowTs() { return new Date(); }
 exports.submitIndividualQuoteRequest = onCall({ cors: true }, async (request) => {
 	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const v = validateIndividualRequest(request.data || {});
 	if (!v.ok) throw new HttpsError("invalid-argument", v.errors.join(","));
 	const ref = db.collection("quotations").doc();
@@ -839,6 +840,7 @@ exports.getMyQuotation = onCall({ cors: true }, async (request) => {
 exports.acceptQuotation = onCall({ cors: true }, async (request) => {
 	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const { quoteId } = request.data || {};
 	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
 	const ref = db.collection("quotations").doc(quoteId);
@@ -866,6 +868,7 @@ exports.acceptQuotation = onCall({ cors: true }, async (request) => {
 exports.declineQuotation = onCall({ cors: true }, async (request) => {
 	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const { quoteId } = request.data || {};
 	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
 	const ref = db.collection("quotations").doc(quoteId);
@@ -1209,5 +1212,47 @@ exports.adminListAuditLog = onCall({ cors: true }, async (request) => {
 	requireOwner(request);
 	const snap = await db.collection("admin_audit_log").orderBy("at", "desc").limit(100).get();
 	return { entries: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
+});
+
+
+// ---- Account restriction enforcement (Module 3 Phase 2) ----
+
+async function getActiveRestriction(uid) {
+	if (!uid) return null;
+	const snap = await db.collection("account_restrictions").where("uid", "==", uid).where("active", "==", true).orderBy("createdAt", "desc").limit(1).get();
+	if (snap.empty) return null;
+	const doc = snap.docs[0];
+	const data = doc.data();
+	if (data.type === "suspension" && data.expiresAt) {
+		const expiry = data.expiresAt.toDate ? data.expiresAt.toDate() : new Date(data.expiresAt);
+		if (expiry.getTime() < Date.now()) {
+			// Expired: mark inactive.
+			await doc.ref.update({ active: false, expiredAt: nowTs() });
+			return null;
+		}
+	}
+	return { id: doc.id, ...data };
+}
+
+async function requireNotRestricted(uid) {
+	const restriction = await getActiveRestriction(uid);
+	if (restriction) {
+		throw new HttpsError("permission-denied", "Account is restricted: " + (restriction.type || "suspended"));
+	}
+}
+
+exports.checkAccountRestriction = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const restriction = await getActiveRestriction(request.auth.uid);
+	return { restricted: !!restriction, restriction: restriction || null };
+});
+
+exports.adminListAccountRestrictions = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { uid } = request.data || {};
+	let q = db.collection("account_restrictions").orderBy("createdAt", "desc").limit(100);
+	if (uid && typeof uid === "string") q = db.collection("account_restrictions").where("uid", "==", uid).orderBy("createdAt", "desc").limit(100);
+	const snap = await q.get();
+	return { restrictions: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
 });
 
