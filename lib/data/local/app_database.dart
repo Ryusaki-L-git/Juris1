@@ -95,9 +95,38 @@ class AppDatabase extends _$AppDatabase {
 
   static QueryExecutor _openConnection() {
     return LazyDatabase(() async {
-      final documentsDirectory = await getApplicationDocumentsDirectory();
-      final path = p.join(documentsDirectory.path, 'led_local.db');
-      return NativeDatabase(File(path));
+      final supportDirectory = await getApplicationSupportDirectory();
+      final dbDirectory = Directory(supportDirectory.path);
+      if (!await dbDirectory.exists()) {
+        await dbDirectory.create(recursive: true);
+      }
+      final newPath = p.join(dbDirectory.path, 'led_local.db');
+      final newFile = File(newPath);
+
+      // Preserve records created by older builds that stored the database
+      // under the documents directory.
+      if (!await newFile.exists()) {
+        try {
+          final legacyDirectory = await getApplicationDocumentsDirectory();
+          final legacyFile = File(p.join(legacyDirectory.path, 'led_local.db'));
+          if (await legacyFile.exists()) {
+            await legacyFile.copy(newPath);
+            for (final suffix in const ['-wal', '-shm']) {
+              final legacySidecar = File('${legacyFile.path}$suffix');
+              if (await legacySidecar.exists()) {
+                await legacySidecar.copy('$newPath$suffix');
+              }
+            }
+          }
+        } catch (_) {
+          // Best-effort migration; fall through to a fresh database.
+        }
+      }
+
+      if (!await newFile.parent.exists()) {
+        await newFile.parent.create(recursive: true);
+      }
+      return NativeDatabase(newFile);
     });
   }
 

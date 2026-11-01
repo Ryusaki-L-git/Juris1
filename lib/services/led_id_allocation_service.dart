@@ -22,7 +22,25 @@ class LedIdAllocationService {
 
   /// Makes up to five attempts over a few minutes, without blocking onboarding.
   /// The gateway is idempotent: a retry for the same UID reuses its ID.
+  ///
+  /// Configuration: pass the gateway base URL at build time via
+  /// `--dart-define=LED_GATEWAY_URL=https://your-gateway.example.com`
+  /// (legacy builds may use `--dart-define=ECOURTS_GATEWAY_URL=...`). The
+  /// value must be an absolute HTTP(S) URL with host and no trailing path
+  /// (e.g. `https://gateway.example.com`). When it is absent the service
+  /// enters a controlled pending state and makes no network attempts.
   Future<void> allocateWithRetries(User user) async {
+    final configuredUrl = _gatewayUrl.trim().isNotEmpty
+        ? _gatewayUrl.trim()
+        : _legacyGatewayUrl.trim();
+    if (configuredUrl.isEmpty) {
+      debugPrint(
+        'LED ID allocation pending: LED_GATEWAY_URL (or legacy '
+        'ECOURTS_GATEWAY_URL) is not configured for this build.',
+      );
+      return;
+    }
+
     for (var attempt = 0; attempt < 5; attempt++) {
       try {
         final assigned = await _allocateOnce(user);

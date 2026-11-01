@@ -326,13 +326,13 @@ class _WindowsCasesScreenState extends State<WindowsCasesScreen> {
                   ),
                   const SizedBox(height: 10),
                   Expanded(
-                    child: Container(
-                      width: double.infinity,
-                      decoration: BoxDecoration(
-                        color: AppPalette.cardBackground,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppPalette.borderLight),
-                      ),
+                     child: Container(
+                       width: double.infinity,
+                       decoration: BoxDecoration(
+                         color: AppPalette.cardBackground.withValues(alpha: 0.0),
+                         borderRadius: BorderRadius.circular(14),
+                         border: Border.all(color: Colors.transparent),
+                       ),
                       child: snapshot.hasError
                           ? WindowsMessageState(
                               icon: Icons.error_outline_rounded,

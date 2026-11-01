@@ -462,42 +462,56 @@ class _TopToolbar extends StatelessWidget {
           color: AppPalette.primaryGreen,
         ),
         const SizedBox(width: 6),
-        CircleAvatar(
-          radius: 17,
-          backgroundColor: AppPalette.primaryGreen,
-          backgroundImage: user.photoURL != null
-              ? NetworkImage(user.photoURL!)
-              : null,
-          child: user.photoURL == null
-              ? const Icon(Icons.person, color: Colors.white, size: 18)
-              : null,
-        ),
-        const SizedBox(width: 9),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 145),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                user.displayName?.isNotEmpty == true
-                    ? user.displayName!
-                    : user.email ?? 'Advocate',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: AppPalette.textPrimary,
+        InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => Navigator.of(context).pushNamed('/profile'),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircleAvatar(
+                  radius: 17,
+                  backgroundColor: AppPalette.primaryGreen,
+                  backgroundImage: (user.photoURL != null &&
+                          user.photoURL!.trim().isNotEmpty)
+                      ? NetworkImage(user.photoURL!.trim())
+                      : null,
+                  child: (user.photoURL == null ||
+                          user.photoURL!.trim().isEmpty)
+                      ? const Icon(Icons.person, color: Colors.white, size: 18)
+                      : null,
                 ),
-              ),
-              const Text(
-                'Advocate workspace',
-                style: TextStyle(
-                  fontSize: 10,
-                  color: AppPalette.textMuted,
+                const SizedBox(width: 9),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 145),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        user.displayName?.isNotEmpty == true
+                            ? user.displayName!
+                            : user.email ?? 'Advocate',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppPalette.textPrimary,
+                        ),
+                      ),
+                      const Text(
+                        'Advocate workspace',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: AppPalette.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],
@@ -1211,40 +1225,20 @@ class _WorkspacePanel extends StatelessWidget {
                   ),
                   Container(
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.bottomLeft,
-                        end: Alignment.topRight,
-                        colors: [
-                          Colors.black.withValues(alpha: 0.78),
-                          Colors.transparent,
-                        ],
-                      ),
+                      color: Colors.black.withValues(alpha: 0.45),
                     ),
                   ),
                   const Positioned(
                     left: 15,
                     bottom: 13,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Stay focused. Stay prepared.',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontStyle: FontStyle.italic,
-                            fontFamily: 'Georgia',
-                          ),
-                        ),
-                        SizedBox(height: 4),
-                        Text(
-                          'Your work. Our priority.',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      'Stay focused. Stay prepared.',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontStyle: FontStyle.italic,
+                        fontFamily: 'Georgia',
+                      ),
                     ),
                   ),
                 ],
