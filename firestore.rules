@@ -1,0 +1,448 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function self(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function activeMember(teamId, uid) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/teams/$(teamId)/members/$(uid))
+        && get(/databases/$(database)/documents/teams/$(teamId)/members/$(uid)).data.isActive == true
+        && get(/databases/$(database)/documents/teams/$(teamId)).data.isActive == true;
+    }
+
+    function teamManager(teamId, uid) {
+      return activeMember(teamId, uid)
+        && get(/databases/$(database)/documents/teams/$(teamId)/members/$(uid)).data.role in ['owner', 'leader'];
+    }
+
+    function teamOwner(teamId, uid) {
+      return signedIn()
+        && get(/databases/$(database)/documents/teams/$(teamId)).data.isActive == true
+        && get(/databases/$(database)/documents/teams/$(teamId)).data.ownerId == uid;
+    }
+
+    function caseReadable(data) {
+      return signedIn() && (
+        // ownerUid is authoritative whenever present. A stale or forged
+        // legacy userId must never override a different canonical owner.
+        ((data.ownerUid is string && data.ownerUid == request.auth.uid)
+          || (!(data.ownerUid is string) && data.userId == request.auth.uid))
+        || data.assignedTo == request.auth.uid
+        || data.teamOwnerUid == request.auth.uid
+      );
+    }
+
+    function caseManager(data) {
+      return signedIn()
+        && data.teamId is string
+        && teamManager(data.teamId, request.auth.uid);
+    }
+
+    // Ownership and court-case identity are immutable after registration.
+    // Legacy documents may lack ownerUid or CUID aliases, so allow canonical
+    // fields to be added only when they match the existing owner/CNR identity.
+    function caseIdentityUnchanged(existing, updated) {
+      return (
+        (
+          (existing.ownerUid is string && updated.ownerUid == existing.ownerUid)
+          || (!(existing.ownerUid is string) && updated.ownerUid == existing.userId)
+        )
+        && (
+          !('userId' in existing.keys())
+          || updated.userId == existing.userId
+        )
+        && (
+          !('ownerLedId' in existing.keys())
+          || updated.ownerLedId == existing.ownerLedId
+        )
+        && (
+          !('cuid' in existing.keys())
+          || updated.cuid == existing.cuid
+        )
+        && (
+          !('cnrNumber' in existing.keys())
+          || updated.cnrNumber == existing.cnrNumber
+        )
+        && (
+          !('caseNumber' in existing.keys())
+          || updated.caseNumber == existing.caseNumber
+        )
+      );
+    }
+
+
+    function cloudSubscriber(uid) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.subscription is map
+        && get(/databases/$(database)/documents/users/$(uid)).data.subscription.tier == 'cloud_subscriber';
+    }
+
+    function cnrOnlyCase(data) {
+      return data.cloudStorageMode == 'cnr_only'
+        && data.cuid is string
+        && data.cuid.matches('^[A-Z0-9]{16}$')
+        && data.cnrNumber == data.cuid
+        && data.caseNumber == data.cuid
+        && data.keys().hasOnly([
+          'ownerUid', 'ownerLedId', 'userId', 'cuid', 'cnrNumber',
+          'caseNumber', 'createdAt', 'updatedAt', 'lastUpdated',
+          'cloudVersion', 'cloudStorageMode'
+        ]);
+    }
+
+    function caseStorageAllowed(data, ownerUid) {
+      return cloudSubscriber(ownerUid)
+        || (ownerUid == request.auth.uid && cnrOnlyCase(data));
+    }
+    
+    function registryCaseIdAfter(uid, cnr) {
+      return getAfter(/databases/$(database)/documents/users/$(uid)/case_cuid_registry/$(cnr)).data.caseId;
+    }
+
+
+    // ----------------------------------------------------------------------
+    // Private user profile. Never expose the full users collection.
+    // ----------------------------------------------------------------------
+    function clientEditableProfileFields() {
+      return [
+        'name',
+        'email',
+        'phone',
+        'dob',
+        'advocateType',
+        'address',
+        'courtAddress',
+        'officeAddress',
+        'degrees',
+        'createdAt',
+        'updatedAt',
+        'lastSyncedAt'
+      ];
+    }
+
+    match /users/{uid} {
+      allow read: if self(uid);
+
+      // Allow only the fields used by the profile form and sync metadata.
+      // Unknown future keys are denied by default, preventing clients from
+      // inventing privilege, identity, billing, or verification fields.
+      allow create: if self(uid)
+        && request.resource.data.keys().hasOnly(clientEditableProfileFields());
+
+      allow update: if self(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(clientEditableProfileFields());
+
+      allow delete: if false;
+    }
+
+    // Per-advocate CNR registry: same CNR may exist independently for many users.
+    match /users/{uid}/case_cuid_registry/{cnr} {
+      allow read: if self(uid);
+      allow create: if self(uid)
+        && cnr.matches('^[A-Z0-9]{16}$')
+        && request.resource.data.keys().hasOnly(['uid', 'cuid', 'caseId', 'updatedAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.cuid == cnr
+        && request.resource.data.caseId is string
+        && request.resource.data.caseId.size() > 0
+        && !request.resource.data.caseId.matches('.*[/].*')
+        && getAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)).data.ownerUid == uid
+        && getAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)).data.cuid == cnr;
+      allow update: if self(uid)
+        && cnr.matches('^[A-Z0-9]{16}$')
+        && resource.data.uid == uid
+        && resource.data.cuid == cnr
+        && request.resource.data.keys().hasOnly(['uid', 'cuid', 'caseId', 'updatedAt'])
+        && request.resource.data.uid == uid
+        && request.resource.data.cuid == cnr
+        && request.resource.data.caseId is string
+        && request.resource.data.caseId.size() > 0
+        && !request.resource.data.caseId.matches('.*[/].*')
+        && request.resource.data.caseId != resource.data.caseId
+        && get(/databases/$(database)/documents/cases/$(resource.data.caseId)).data.ownerUid == uid
+        && get(/databases/$(database)/documents/cases/$(resource.data.caseId)).data.cuid == cnr
+        && get(/databases/$(database)/documents/cases/$(resource.data.caseId)).data.cloudStorageMode == 'cnr_only'
+        && !existsAfter(/databases/$(database)/documents/cases/$(resource.data.caseId))
+        && existsAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId))
+        && getAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)).data.ownerUid == uid
+        && getAfter(/databases/$(database)/documents/cases/$(request.resource.data.caseId)).data.cuid == cnr;
+      allow delete: if false;
+    }
+
+    // Minimal directory used for LED-ID lookup. It contains no phone,
+    // address, email, subscription, or other private profile information.
+    match /led_id_directory/{ledId} {
+      // The directory is written primarily by the trusted gateway/Admin SDK.
+      // Authenticated clients may look up a known ID. An advocate may
+      // update only their own already-claimed directory entry's public
+      // profile fields; creation, deletion, UID reassignment and
+      // LED-ID reassignment remain server-only.
+      allow get: if signedIn();
+      allow list: if false;
+      allow create, delete: if false;
+      allow update: if signedIn()
+        && resource.data.uid == request.auth.uid
+        && request.resource.data.uid == resource.data.uid
+        && (
+          !('ledId' in resource.data.keys())
+          || request.resource.data.ledId == resource.data.ledId
+        )
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['name', 'advocateType', 'profileCompleted', 'updatedAt']);
+    }
+
+    // LED-ID counters are server-managed. Clients may read the legacy
+    // counter for compatibility, but cannot reset, increment, or forge it.
+    match /metadata/{docId} {
+      allow read: if signedIn() && docId == 'counters';
+      allow create, update, delete: if false;
+    }
+
+    // ----------------------------------------------------------------------
+    // Cases
+    // ----------------------------------------------------------------------
+    match /cases/{caseId} {
+      allow read: if caseReadable(resource.data) || caseManager(resource.data);
+
+      allow create: if signedIn()
+        && caseStorageAllowed(request.resource.data, request.auth.uid)
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.cuid is string
+        && request.resource.data.cuid.matches('^[A-Z0-9]{16}$')
+        && request.resource.data.cnrNumber == request.resource.data.cuid
+        && request.resource.data.caseNumber == request.resource.data.cuid
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/case_cuid_registry/$(request.resource.data.cuid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/case_cuid_registry/$(request.resource.data.cuid)).data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/case_cuid_registry/$(request.resource.data.cuid)).data.cuid == request.resource.data.cuid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)/case_cuid_registry/$(request.resource.data.cuid)).data.caseId == caseId;
+
+      allow update: if signedIn()
+        && caseIdentityUnchanged(resource.data, request.resource.data)
+        && caseStorageAllowed(request.resource.data, request.auth.uid)
+        && request.resource.data.cuid is string
+        && request.resource.data.cuid.matches('^[A-Z0-9]{16}$')
+        && request.resource.data.cnrNumber == request.resource.data.cuid
+        && request.resource.data.caseNumber == request.resource.data.cuid
+        && (
+          caseManager(resource.data)
+          || (
+            caseReadable(resource.data)
+            && (
+              resource.data.ownerUid == request.auth.uid
+              || resource.data.userId == request.auth.uid
+              || (
+                resource.data.assignedTo == request.auth.uid
+                && request.resource.data.ownerUid == resource.data.ownerUid
+                && request.resource.data.userId == resource.data.userId
+                && request.resource.data.teamId == resource.data.teamId
+                && request.resource.data.teamOwnerUid == resource.data.teamOwnerUid
+                && request.resource.data.assignedTo == resource.data.assignedTo
+              )
+            )
+          )
+        );
+      allow delete: if caseReadable(resource.data)
+        && resource.data.ownerUid == request.auth.uid
+        && cnrOnlyCase(resource.data)
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/case_cuid_registry/$(resource.data.cuid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)/case_cuid_registry/$(resource.data.cuid)).data.caseId == caseId
+        && !existsAfter(/databases/$(database)/documents/cases/$(caseId))
+        && existsAfter(/databases/$(database)/documents/cases/$(registryCaseIdAfter(request.auth.uid, resource.data.cuid)))
+        && getAfter(/databases/$(database)/documents/cases/$(registryCaseIdAfter(request.auth.uid, resource.data.cuid))).data.cuid == resource.data.cuid;
+
+      match /notes/{noteId} {
+        allow read: if caseReadable(get(/databases/$(database)/documents/cases/$(caseId)).data)
+          || caseManager(get(/databases/$(database)/documents/cases/$(caseId)).data);
+        allow create: if caseReadable(get(/databases/$(database)/documents/cases/$(caseId)).data)
+          || caseManager(get(/databases/$(database)/documents/cases/$(caseId)).data);
+        allow update, delete: if false;
+      }
+    }
+
+    // ----------------------------------------------------------------------
+    // Personal entities
+    // ----------------------------------------------------------------------
+    match /clients/{clientId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if signedIn() && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if false;
+    }
+
+    match /reminders/{reminderId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if signedIn() && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // Personal to-do items. Scoped to the owning user, matching the
+    // reminders convention: a user may only ever read and write their own
+    // tasks, and the owner field cannot be reassigned by an update.
+    match /todos/{todoId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if signedIn() && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /fees/{feeId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if signedIn() && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+
+      match /transactions/{transactionId} {
+        allow read: if signedIn()
+          && get(/databases/$(database)/documents/fees/$(feeId)).data.userId == request.auth.uid;
+        allow create: if signedIn()
+          && get(/databases/$(database)/documents/fees/$(feeId)).data.userId == request.auth.uid;
+        allow delete: if signedIn()
+          && get(/databases/$(database)/documents/fees/$(feeId)).data.userId == request.auth.uid;
+        allow update: if false;
+      }
+    }
+
+    match /support_requests/{uid}/tickets/{ticketId} {
+      allow read: if self(uid);
+      allow create: if self(uid)
+        && request.resource.data.userId == uid
+        && request.resource.data.status == 'pending';
+      allow update, delete: if false;
+    }
+
+    // ----------------------------------------------------------------------
+    // Teams
+    // ----------------------------------------------------------------------
+    match /teams/{teamId} {
+      allow read: if signedIn()
+        && resource.data.isActive == true
+        && (
+          resource.data.ownerId == request.auth.uid
+          || activeMember(teamId, request.auth.uid)
+        );
+
+      allow create: if signedIn()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.memberCount == 1
+        && request.resource.data.isActive == true;
+
+      allow update: if signedIn()
+        && resource.data.isActive == true
+        && (
+          (
+            teamManager(teamId, request.auth.uid)
+            && request.resource.data.ownerId == resource.data.ownerId
+          )
+          || (
+            resource.data.ownerId == request.auth.uid
+            && request.resource.data.ownerId != resource.data.ownerId
+            && request.resource.data.isActive == resource.data.isActive
+            && getAfter(/databases/$(database)/documents/teams/$(teamId)/members/$(request.resource.data.ownerId)).data.role == 'owner'
+            && getAfter(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid)).data.role == 'leader'
+          )
+          || (
+            self(request.auth.uid)
+            && request.resource.data.ownerId == resource.data.ownerId
+            && request.resource.data.memberCount == resource.data.memberCount - 1
+            && getAfter(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid)).data.isActive == false
+          )
+        );
+
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      match /members/{memberId} {
+        allow read: if signedIn()
+          && (
+            resource.data.userId == request.auth.uid
+            || teamManager(teamId, request.auth.uid)
+          );
+
+        allow create: if signedIn()
+          && (
+            teamManager(teamId, request.auth.uid)
+            || (
+              getAfter(/databases/$(database)/documents/teams/$(teamId)).data.ownerId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/teams/$(teamId)).data.isActive == true
+            )
+          )
+          && request.resource.data.userId == memberId
+          && request.resource.data.teamId == teamId
+          && request.resource.data.isActive == true;
+
+        allow update: if signedIn()
+          && (
+            (
+              teamManager(teamId, request.auth.uid)
+              && request.resource.data.userId == resource.data.userId
+              && request.resource.data.teamId == resource.data.teamId
+              && (
+                request.resource.data.role != 'owner'
+                || request.auth.uid == get(/databases/$(database)/documents/teams/$(teamId)).data.ownerId
+              )
+              && (
+                resource.data.role != 'owner'
+                || request.auth.uid == get(/databases/$(database)/documents/teams/$(teamId)).data.ownerId
+              )
+            )
+            || (
+              self(memberId)
+              && resource.data.userId == request.auth.uid
+              && request.resource.data.userId == resource.data.userId
+              && request.resource.data.teamId == resource.data.teamId
+              && request.resource.data.isActive == false
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isActive'])
+            )
+          );
+
+        allow delete: if false;
+      }
+
+      match /groups/{groupId} {
+        allow read: if activeMember(teamId, request.auth.uid);
+        allow create: if teamManager(teamId, request.auth.uid)
+          && request.resource.data.teamId == teamId;
+        allow update, delete: if teamManager(teamId, request.auth.uid)
+          && resource.data.teamId == teamId;
+      }
+
+      match /messages/{messageId} {
+        allow read: if activeMember(teamId, request.auth.uid);
+        allow create: if activeMember(teamId, request.auth.uid)
+          && request.resource.data.teamId == teamId
+          && request.resource.data.senderId == request.auth.uid;
+        allow update, delete: if false;
+      }
+
+      match /activity/{activityId} {
+        allow read: if activeMember(teamId, request.auth.uid);
+        allow create: if (
+            teamManager(teamId, request.auth.uid)
+            || (
+              getAfter(/databases/$(database)/documents/teams/$(teamId)).data.ownerId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/teams/$(teamId)).data.isActive == true
+            )
+          )
+          && request.resource.data.teamId == teamId
+          && request.resource.data.actorId == request.auth.uid;
+        allow update, delete: if false;
+      }
+    }
+
+    // Everything not explicitly listed above is denied by default.
+  }
+}
