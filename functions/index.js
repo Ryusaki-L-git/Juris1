@@ -1244,20 +1244,20 @@ exports.adminListAuditLog = onCall({ cors: true }, async (request) => {
 
 // ---- Account restriction enforcement (Module 3 Phase 2) ----
 
+const { isExpiredSuspension, isActiveRestriction } = require("./account_restriction_logic");
+
 async function getActiveRestriction(uid) {
 	if (!uid) return null;
 	const snap = await db.collection("account_restrictions").where("uid", "==", uid).where("active", "==", true).orderBy("createdAt", "desc").limit(1).get();
 	if (snap.empty) return null;
 	const doc = snap.docs[0];
 	const data = doc.data();
-	if (data.type === "suspension" && data.expiresAt) {
-		const expiry = data.expiresAt.toDate ? data.expiresAt.toDate() : new Date(data.expiresAt);
-		if (expiry.getTime() < Date.now()) {
-			// Expired: mark inactive.
-			await doc.ref.update({ active: false, expiredAt: nowTs() });
-			return null;
-		}
+	const restriction = { id: doc.id, ...data, expiresAt: data.expiresAt ? (data.expiresAt.toDate ? data.expiresAt.toDate() : new Date(data.expiresAt)) : null };
+	if (isActiveRestriction(restriction, new Date()) === false && isExpiredSuspension(restriction, new Date())) {
+		await doc.ref.update({ active: false, expiredAt: nowTs() });
+		return null;
 	}
+	if (!isActiveRestriction(restriction, new Date())) return null;
 	return { id: doc.id, ...data };
 }
 
