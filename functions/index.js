@@ -1134,3 +1134,80 @@ exports.adminCreditPurchasedBalance = onCall({ cors: true }, async (request) => 
 	return result;
 });
 
+
+// ---- Administration Centre (Module 3) ----
+exports.adminLookupUser = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { uid, ledId } = request.data || {};
+	let targetUid = uid;
+	if (!targetUid && ledId && typeof ledId === "string") {
+		const dir = await db.collection("led_id_directory").doc(ledId.trim()).get();
+		if (!dir.exists) throw new HttpsError("not-found", "LED ID not found.");
+		targetUid = dir.data().uid;
+	}
+	if (!targetUid || typeof targetUid !== "string") throw new HttpsError("invalid-argument", "uid or ledId required");
+	const userSnap = await db.collection("users").doc(targetUid).get();
+	const subSnap = await db.collection("subscriptions").doc(targetUid).get();
+	const balTokens = await db.collection("purchased_balances").doc(targetUid + "_case_tokens").get();
+	const balCredits = await db.collection("purchased_balances").doc(targetUid + "_juris_credits").get();
+	const restrictions = await db.collection("account_restrictions").where("uid", "==", targetUid).orderBy("createdAt", "desc").limit(10).get();
+	return {
+		uid: targetUid,
+		profile: userSnap.exists ? { name: userSnap.data().name, email: userSnap.data().email, advocateType: userSnap.data().advocateType } : null,
+		subscription: subSnap.exists ? subSnap.data() : null,
+		purchasedCaseTokens: balTokens.exists ? (balTokens.data().amount || 0) : 0,
+		purchasedJurisCredits: balCredits.exists ? (balCredits.data().amount || 0) : 0,
+		restrictions: restrictions.docs.map((d) => ({ id: d.id, ...d.data() })),
+	};
+});
+
+exports.adminSuspendAccount = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { uid, reason, until } = request.data || {};
+	if (!uid || typeof uid !== "string") throw new HttpsError("invalid-argument", "uid required");
+	if (!reason || typeof reason !== "string") throw new HttpsError("invalid-argument", "reason required");
+	if (uid === (process.env.L_NEXUS_OWNER_UID || "").trim()) throw new HttpsError("permission-denied", "Cannot suspend the owner account.");
+	const expiry = until ? new Date(until) : null;
+	if (expiry && isNaN(expiry.getTime())) throw new HttpsError("invalid-argument", "invalid until date");
+	const ref = db.collection("account_restrictions").doc();
+	const batch = db.batch();
+	batch.set(ref, { uid, type: "suspension", reason, createdAt: nowTs(), createdBy: request.auth.uid, expiresAt: expiry, active: true });
+	batch.set(db.collection("admin_audit_log").doc(), { actorUid: request.auth.uid, action: "suspend_account", targetId: uid, at: nowTs(), details: { reason, until: until || null } });
+	await batch.commit();
+	return { restrictionId: ref.id, uid, type: "suspension" };
+});
+
+exports.adminBanAccount = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { uid, reason } = request.data || {};
+	if (!uid || typeof uid !== "string") throw new HttpsError("invalid-argument", "uid required");
+	if (!reason || typeof reason !== "string") throw new HttpsError("invalid-argument", "reason required");
+	if (uid === (process.env.L_NEXUS_OWNER_UID || "").trim()) throw new HttpsError("permission-denied", "Cannot ban the owner account.");
+	const ref = db.collection("account_restrictions").doc();
+	const batch = db.batch();
+	batch.set(ref, { uid, type: "ban", reason, createdAt: nowTs(), createdBy: request.auth.uid, expiresAt: null, active: true });
+	batch.set(db.collection("admin_audit_log").doc(), { actorUid: request.auth.uid, action: "ban_account", targetId: uid, at: nowTs(), details: { reason } });
+	await batch.commit();
+	return { restrictionId: ref.id, uid, type: "ban" };
+});
+
+exports.adminRestoreAccount = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { restrictionId } = request.data || {};
+	if (!restrictionId || typeof restrictionId !== "string") throw new HttpsError("invalid-argument", "restrictionId required");
+	const ref = db.collection("account_restrictions").doc(restrictionId);
+	const snap = await ref.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Restriction not found.");
+	const batch = db.batch();
+	batch.update(ref, { active: false, restoredAt: nowTs(), restoredBy: request.auth.uid });
+	batch.set(db.collection("admin_audit_log").doc(), { actorUid: request.auth.uid, action: "restore_account", targetId: snap.data().uid, at: nowTs(), details: { restrictionId } });
+	await batch.commit();
+	return { restrictionId, restored: true };
+});
+
+exports.adminListAuditLog = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const snap = await db.collection("admin_audit_log").orderBy("at", "desc").limit(100).get();
+	return { entries: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
+});
+

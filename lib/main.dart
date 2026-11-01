@@ -33,6 +33,7 @@ import 'screens/settings/cloud_storage_screen.dart';
 import 'screens/settings/upgrade_prompt_screen.dart';
 import 'screens/quotations/my_quotations_screen.dart';
 import 'screens/quotations/quotation_detail_screen.dart';
+import 'screens/admin/admin_centre_screen.dart';
 import 'screens/clients/client_list_screen.dart';
 import 'screens/support/help_support_screen.dart';
 import 'screens/team/team_entry_screen.dart';
@@ -348,6 +349,12 @@ class MyApp extends StatelessWidget {
                 )
               : QuotationDetailScreen(quoteId: quoteId);
         },
+        '/admin_centre': (context) => defaultTargetPlatform == TargetPlatform.windows
+            ? const WindowsDesktopShell(
+                activeRoute: '/settings',
+                child: AdminCentreScreen(),
+              )
+            : const AdminCentreScreen(),
         '/notifications': (context) =>
             defaultTargetPlatform == TargetPlatform.windows
             ? const WindowsDesktopShell(
