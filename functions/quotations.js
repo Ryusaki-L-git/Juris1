@@ -106,12 +106,34 @@ function validateEnterpriseEnquiry(data) {
 	return { ok: errors.length === 0, errors };
 }
 
+const ENQUIRY_STATES = Object.freeze(["submitted", "under_review", "quoted", "closed"]);
+const ENQUIRY_TRANSITIONS = Object.freeze({
+	submitted: new Set(["under_review", "quoted", "closed"]),
+	under_review: new Set(["quoted", "closed"]),
+	quoted: new Set(["closed"]),
+	closed: new Set([]),
+});
+
+function isValidEnquiryState(s) {
+	return ENQUIRY_STATES.indexOf(s) !== -1;
+}
+
+function canTransitionEnquiry(from, to) {
+	if (!isValidEnquiryState(from) || !isValidEnquiryState(to)) return false;
+	const set = ENQUIRY_TRANSITIONS[from];
+	return !!set && set.has(to);
+}
+
 module.exports = {
-	QUOTE_STATES,
-	TRANSITIONS,
-	isValidState,
-	canTransition,
-	validateIndividualRequest,
-	validateChamberRequest,
-	validateEnterpriseEnquiry,
+  QUOTE_STATES,
+  TRANSITIONS,
+  isValidState,
+  canTransition,
+  validateIndividualRequest,
+  validateChamberRequest,
+  validateEnterpriseEnquiry,
+  ENQUIRY_STATES,
+  ENQUIRY_TRANSITIONS,
+  isValidEnquiryState,
+  canTransitionEnquiry,
 };

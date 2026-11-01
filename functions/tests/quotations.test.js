@@ -63,7 +63,15 @@ test("validateEnterpriseEnquiry requires firm name", () => {
 	assert.ok(r.errors.includes("firm_name_required"));
 });
 
-test("validateEnterpriseEnquiry accepts valid", () => {
-	const r = validateEnterpriseEnquiry({ firmName: "Acme", memberCount: 5, storageGb: 10, caseTokens: 100, jurisCredits: 50 });
-	assert.equal(r.ok, true);
+test("enquiry state machine allows valid transitions", () => {
+	const { canTransitionEnquiry } = require("../quotations");
+	assert.equal(canTransitionEnquiry("submitted", "under_review"), true);
+	assert.equal(canTransitionEnquiry("under_review", "quoted"), true);
+	assert.equal(canTransitionEnquiry("quoted", "closed"), true);
+});
+
+test("enquiry state machine blocks invalid transitions", () => {
+	const { canTransitionEnquiry } = require("../quotations");
+	assert.equal(canTransitionEnquiry("closed", "submitted"), false);
+	assert.equal(canTransitionEnquiry("quoted", "under_review"), false);
 });

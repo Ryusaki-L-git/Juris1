@@ -349,3 +349,55 @@ test("cross-user case access is denied", async () => {
   const dbB = testEnv.authenticatedContext("user-b").firestore();
   await assertFails(getDoc(doc(dbB, "cases/case-cross")));
 });
+test("subscription: user can read own subscription", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "subscriptions/user-a"), { planId: "starter" });
+  });
+  const db = testEnv.authenticatedContext("user-a").firestore();
+  await assertSucceeds(getDoc(doc(db, "subscriptions/user-a")));
+});
+
+test("subscription: user cannot read another user's subscription", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "subscriptions/user-b"), { planId: "starter" });
+  });
+  const db = testEnv.authenticatedContext("user-a").firestore();
+  await assertFails(getDoc(doc(db, "subscriptions/user-b")));
+});
+
+test("subscription: client cannot write subscription", async () => {
+  const db = testEnv.authenticatedContext("user-a").firestore();
+  await assertFails(setDoc(doc(db, "subscriptions/user-a"), { planId: "legend" }));
+});
+
+test("quotation: client cannot create quotation", async () => {
+  const db = testEnv.authenticatedContext("user-a").firestore();
+  await assertFails(setDoc(doc(db, "quotations/q1"), { customerUid: "user-a", status: "approved" }));
+});
+
+test("billing record: client cannot write billing record", async () => {
+  const db = testEnv.authenticatedContext("user-a").firestore();
+  await assertFails(setDoc(doc(db, "billing_records/b1"), { customerUid: "user-a", amount: 100 }));
+});
+
+test("admin audit log: client cannot read or write", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "admin_audit_log/e1"), { action: "test" });
+  });
+  const db = testEnv.authenticatedContext("user-a").firestore();
+  await assertFails(getDoc(doc(db, "admin_audit_log/e1")));
+  await assertFails(setDoc(doc(db, "admin_audit_log/e2"), { action: "x" }));
+});
+
+test("enterprise enquiry: user can create own enquiry", async () => {
+  const db = testEnv.authenticatedContext("user-a").firestore();
+  await assertSucceeds(setDoc(doc(db, "enterprise_enquiries/e1"), { customerUid: "user-a", firmName: "Acme" }));
+});
+
+test("enterprise enquiry: user cannot create enquiry for another user", async () => {
+  const db = testEnv.authenticatedContext("user-a").firestore();
+  await assertFails(setDoc(doc(db, "enterprise_enquiries/e2"), { customerUid: "user-b", firmName: "Other" }));
+});
