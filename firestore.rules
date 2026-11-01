@@ -443,6 +443,35 @@ service cloud.firestore {
       }
     }
 
+    // ----------------------------------------------------------------------
+    // Subscriptions (server-owned; clients read their own only)
+    // ----------------------------------------------------------------------
+    match /subscriptions/{uid} {
+      allow read: if self(uid);
+      allow create, update, delete: if false;
+    }
+
+    match /quotations/{quoteId} {
+      allow read: if signedIn() && resource.data.customerUid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /enterprise_enquiries/{enquiryId} {
+      allow read: if signedIn() && resource.data.customerUid == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.customerUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /billing_records/{recordId} {
+      allow read: if signedIn() && resource.data.customerUid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /admin_audit_log/{eventId} {
+      allow read: if false;
+      allow create, update, delete: if false;
+    }
+
     // Everything not explicitly listed above is denied by default.
   }
 }

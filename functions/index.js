@@ -665,3 +665,50 @@ exports.transferCaseToAdvocate = onCall(
 		}
 	},
 );
+
+
+// ---- Subscription foundation (Phase 2A) ----
+const { INDIVIDUAL_PLANS, TEAM_PLANS, CATALOGUE_VERSION, validatePlanId, catalogue } =
+	require("./subscription_catalogue");
+
+// Owner UID is configured via environment; never hardcoded. Future role
+// support can extend this single trusted check.
+function isOwner(uid) {
+	const ownerUid = (process.env.L_NEXUS_OWNER_UID || "").trim();
+	if (!ownerUid || !uid) return false;
+	return uid === ownerUid;
+}
+
+// Public catalogue read (no auth required). Server is authoritative.
+exports.getSubscriptionCatalogue = onCall({ cors: true }, async () => {
+	return catalogue();
+});
+
+// Authenticated: read the caller's own subscription document.
+exports.getMySubscription = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) {
+		throw new HttpsError("unauthenticated", "Sign in required.");
+	}
+	const uid = request.auth.uid;
+	const snap = await db.collection("subscriptions").doc(uid).get();
+	if (!snap.exists) {
+		return { uid, subscription: null };
+	}
+	return { uid, subscription: snap.data() };
+});
+
+// Admin-only: validate a plan id (owner authorization enforced server-side).
+exports.validateSubscriptionPlan = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) {
+		throw new HttpsError("unauthenticated", "Sign in required.");
+	}
+	if (!isOwner(request.auth.uid)) {
+		throw new HttpsError("permission-denied", "L Nexus owner authorization required.");
+	}
+	const { planId, audience } = request.data || {};
+	const result = validatePlanId(planId, audience === "team" ? "team" : "individual");
+	if (!result.ok) {
+		throw new HttpsError("invalid-argument", result.reason);
+	}
+	return { ok: true, plan: result.plan };
+});
