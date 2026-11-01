@@ -723,3 +723,264 @@ exports.validateSubscriptionPlan = onCall({ cors: true }, async (request) => {
 	}
 	return { ok: true, plan: result.plan };
 });
+
+
+// ---- Quotations & enterprise (Phase 2B) ----
+const {
+	QUOTE_STATES,
+	canTransition,
+	validateIndividualRequest,
+	validateChamberRequest,
+	validateEnterpriseEnquiry,
+} = require("./quotations");
+
+function nowTs() { return new Date(); }
+
+exports.submitIndividualQuoteRequest = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	const v = validateIndividualRequest(request.data || {});
+	if (!v.ok) throw new HttpsError("invalid-argument", v.errors.join(","));
+	const ref = db.collection("quotations").doc();
+	const data = {
+		customerUid: uid,
+		type: "individual",
+		status: "requested",
+		requested: {
+			storageGb: Number(request.data.storageGb) || 0,
+			caseTokens: Number(request.data.caseTokens) || 0,
+			jurisCredits: Number(request.data.jurisCredits) || 0,
+			durationMonths: request.data.durationMonths || null,
+			additionalRequirements: request.data.additionalRequirements || null,
+		},
+		createdAt: nowTs(),
+		updatedAt: nowTs(),
+		transitionHistory: [{ from: null, to: "requested", actorUid: uid, at: nowTs(), reason: "customer_request" }],
+		approvedTerms: null,
+		quoteVersion: 1,
+	};
+	await ref.set(data);
+	return { quoteId: ref.id, status: "requested" };
+});
+
+exports.submitChamberQuoteRequest = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	const v = validateChamberRequest(request.data || {});
+	if (!v.ok) throw new HttpsError("invalid-argument", v.errors.join(","));
+	const ref = db.collection("quotations").doc();
+	const data = {
+		customerUid: uid,
+		type: "chamber",
+		status: "requested",
+		requested: {
+			chamberName: request.data.chamberName || null,
+			members: Number(request.data.members) || 0,
+			sharedStorageGb: Number(request.data.sharedStorageGb) || 0,
+			sharedCaseTokens: Number(request.data.sharedCaseTokens) || 0,
+			sharedJurisCredits: Number(request.data.sharedJurisCredits) || 0,
+			memberAllocations: request.data.memberAllocations || null,
+			additionalRequirements: request.data.additionalRequirements || null,
+		},
+		createdAt: nowTs(),
+		updatedAt: nowTs(),
+		transitionHistory: [{ from: null, to: "requested", actorUid: uid, at: nowTs(), reason: "customer_request" }],
+		approvedTerms: null,
+		quoteVersion: 1,
+	};
+	await ref.set(data);
+	return { quoteId: ref.id, status: "requested" };
+});
+
+exports.submitEnterpriseEnquiry = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	const v = validateEnterpriseEnquiry(request.data || {});
+	if (!v.ok) throw new HttpsError("invalid-argument", v.errors.join(","));
+	const ref = db.collection("enterprise_enquiries").doc();
+	const data = {
+		customerUid: uid,
+		firmName: String(request.data.firmName).trim(),
+		contactInfo: request.data.contactInfo || null,
+		memberCount: Number(request.data.memberCount),
+		storageGb: Number(request.data.storageGb),
+		caseTokens: Number(request.data.caseTokens),
+		jurisCredits: Number(request.data.jurisCredits),
+		additionalRequirements: request.data.additionalRequirements || null,
+		status: "submitted",
+		createdAt: nowTs(),
+		updatedAt: nowTs(),
+	};
+	await ref.set(data);
+	return { enquiryId: ref.id, status: "submitted" };
+});
+
+exports.listMyQuotations = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	const snap = await db.collection("quotations").where("customerUid", "==", uid).orderBy("createdAt", "desc").limit(50).get();
+	return { quotations: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
+});
+
+exports.getMyQuotation = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	const { quoteId } = request.data || {};
+	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
+	const snap = await db.collection("quotations").doc(quoteId).get();
+	if (!snap.exists) throw new HttpsError("not-found", "Quotation not found.");
+	const data = snap.data();
+	if (data.customerUid !== uid) throw new HttpsError("permission-denied", "Not your quotation.");
+	return { quotation: { id: snap.id, ...data } };
+});
+
+exports.acceptQuotation = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	const { quoteId } = request.data || {};
+	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
+	const ref = db.collection("quotations").doc(quoteId);
+	const snap = await ref.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Quotation not found.");
+	const data = snap.data();
+	if (data.customerUid !== uid) throw new HttpsError("permission-denied", "Not your quotation.");
+	if (!canTransition(data.status, "accepted")) throw new HttpsError("failed-precondition", "Cannot accept in current state.");
+	await ref.update({
+		status: "accepted",
+		updatedAt: nowTs(),
+		transitionHistory: (data.transitionHistory || []).concat([{ from: data.status, to: "accepted", actorUid: uid, at: nowTs(), reason: "customer_accept" }]),
+	});
+	return { quoteId, status: "accepted" };
+});
+
+exports.declineQuotation = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	const { quoteId } = request.data || {};
+	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
+	const ref = db.collection("quotations").doc(quoteId);
+	const snap = await ref.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Quotation not found.");
+	const data = snap.data();
+	if (data.customerUid !== uid) throw new HttpsError("permission-denied", "Not your quotation.");
+	if (!canTransition(data.status, "rejected")) throw new HttpsError("failed-precondition", "Cannot decline in current state.");
+	await ref.update({
+		status: "rejected",
+		updatedAt: nowTs(),
+		transitionHistory: (data.transitionHistory || []).concat([{ from: data.status, to: "rejected", actorUid: uid, at: nowTs(), reason: "customer_decline" }]),
+	});
+	return { quoteId, status: "rejected" };
+});
+
+function requireOwner(request) {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const ownerUid = (process.env.L_NEXUS_OWNER_UID || "").trim();
+	if (!ownerUid || request.auth.uid !== ownerUid) throw new HttpsError("permission-denied", "L Nexus owner authorization required.");
+}
+
+exports.adminListEnquiries = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const snap = await db.collection("enterprise_enquiries").orderBy("createdAt", "desc").limit(100).get();
+	return { enquiries: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
+});
+
+exports.adminUpdateEnquiryStatus = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { enquiryId, status } = request.data || {};
+	if (!enquiryId || typeof enquiryId !== "string") throw new HttpsError("invalid-argument", "enquiryId required");
+	if (!["submitted", "under_review", "quoted", "closed"].includes(status)) throw new HttpsError("invalid-argument", "invalid status");
+	const ref = db.collection("enterprise_enquiries").doc(enquiryId);
+	const snap = await ref.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Enquiry not found.");
+	await ref.update({ status, updatedAt: nowTs() });
+	await db.collection("admin_audit_log").add({ actorUid: request.auth.uid, action: "update_enquiry_status", targetId: enquiryId, at: nowTs(), details: { status } });
+	return { enquiryId, status };
+});
+
+exports.adminListQuotations = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const snap = await db.collection("quotations").orderBy("createdAt", "desc").limit(100).get();
+	return { quotations: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
+});
+
+exports.adminCreateDraft = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { quoteId, approvedTerms } = request.data || {};
+	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
+	if (!approvedTerms || typeof approvedTerms !== "object") throw new HttpsError("invalid-argument", "approvedTerms required");
+	if (typeof approvedTerms.pricePaise !== "number" || !Number.isInteger(approvedTerms.pricePaise) || approvedTerms.pricePaise < 0) throw new HttpsError("invalid-argument", "pricePaise must be non-negative integer");
+	const ref = db.collection("quotations").doc(quoteId);
+	const snap = await ref.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Quotation not found.");
+	const data = snap.data();
+	if (data.status !== "requested" && data.status !== "under_review") throw new HttpsError("failed-precondition", "Can only draft from requested/under_review.");
+	await ref.update({
+		status: "draft",
+		approvedTerms,
+		updatedAt: nowTs(),
+		transitionHistory: (data.transitionHistory || []).concat([{ from: data.status, to: "draft", actorUid: request.auth.uid, at: nowTs(), reason: "admin_draft" }]),
+	});
+	await db.collection("admin_audit_log").add({ actorUid: request.auth.uid, action: "create_draft", targetId: quoteId, at: nowTs(), details: { pricePaise: approvedTerms.pricePaise } });
+	return { quoteId, status: "draft" };
+});
+
+exports.adminApproveQuotation = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { quoteId } = request.data || {};
+	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
+	const ref = db.collection("quotations").doc(quoteId);
+	const snap = await ref.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Quotation not found.");
+	const data = snap.data();
+	if (!canTransition(data.status, "approved")) throw new HttpsError("failed-precondition", "Cannot approve in current state.");
+	await ref.update({
+		status: "approved",
+		approvedAt: nowTs(),
+		approvedBy: request.auth.uid,
+		updatedAt: nowTs(),
+		transitionHistory: (data.transitionHistory || []).concat([{ from: data.status, to: "approved", actorUid: request.auth.uid, at: nowTs(), reason: "admin_approve" }]),
+	});
+	await db.collection("admin_audit_log").add({ actorUid: request.auth.uid, action: "approve_quotation", targetId: quoteId, at: nowTs() });
+	return { quoteId, status: "approved" };
+});
+
+exports.adminSendQuotation = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { quoteId } = request.data || {};
+	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
+	const ref = db.collection("quotations").doc(quoteId);
+	const snap = await ref.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Quotation not found.");
+	const data = snap.data();
+	if (!canTransition(data.status, "sent")) throw new HttpsError("failed-precondition", "Cannot send in current state.");
+	const expiry = data.expiryAt || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+	await ref.update({
+		status: "sent",
+		sentAt: nowTs(),
+		expiryAt: expiry,
+		updatedAt: nowTs(),
+		transitionHistory: (data.transitionHistory || []).concat([{ from: data.status, to: "sent", actorUid: request.auth.uid, at: nowTs(), reason: "admin_send" }]),
+	});
+	await db.collection("admin_audit_log").add({ actorUid: request.auth.uid, action: "send_quotation", targetId: quoteId, at: nowTs() });
+	return { quoteId, status: "sent" };
+});
+
+exports.adminRejectQuotation = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { quoteId, reason } = request.data || {};
+	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
+	const ref = db.collection("quotations").doc(quoteId);
+	const snap = await ref.get();
+	if (!snap.exists) throw new HttpsError("not-found", "Quotation not found.");
+	const data = snap.data();
+	if (!canTransition(data.status, "rejected")) throw new HttpsError("failed-precondition", "Cannot reject in current state.");
+	await ref.update({
+		status: "rejected",
+		updatedAt: nowTs(),
+		transitionHistory: (data.transitionHistory || []).concat([{ from: data.status, to: "rejected", actorUid: request.auth.uid, at: nowTs(), reason: reason || "admin_reject" }]),
+	});
+	await db.collection("admin_audit_log").add({ actorUid: request.auth.uid, action: "reject_quotation", targetId: quoteId, at: nowTs() });
+	return { quoteId, status: "rejected" };
+});
+
+
