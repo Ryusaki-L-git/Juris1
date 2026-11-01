@@ -22,8 +22,11 @@ class WindowsHomeScreen extends StatefulWidget {
 class _WindowsHomeScreenState extends State<WindowsHomeScreen> {
   final _search = TextEditingController();
   final _repository = CaseRepository(database: AppDatabase.instance);
+  final _firestoreService = FirestoreService();
 
   bool _syncingCases = false;
+  late final Stream<List<ReminderModel>> _remindersStream =
+      _firestoreService.watchReminders(showCompleted: true);
 
   @override
   void initState() {
@@ -175,9 +178,7 @@ class _WindowsHomeScreenState extends State<WindowsHomeScreen> {
             final starred = activeCases.where((c) => c.isStarred).length;
 
             return StreamBuilder<List<ReminderModel>>(
-              stream: FirestoreService().watchReminders(
-                showCompleted: true,
-              ),
+              stream: _remindersStream,
               builder: (context, reminderSnapshot) {
                 final reminders = (reminderSnapshot.data ??
                         <ReminderModel>[])
