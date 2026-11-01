@@ -667,7 +667,18 @@ exports.transferCaseToAdvocate = onCall(
 );
 
 
-// ---- Subscription foundation (Phase 2A) ----
+const { resolveEntitlements } = require("./entitlement_engine");
+
+exports.getMyEntitlements = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) {
+		throw new HttpsError("unauthenticated", "Sign in required.");
+	}
+	const uid = request.auth.uid;
+	const snap = await db.collection("subscriptions").doc(uid).get();
+	const subscription = snap.exists ? snap.data() : null;
+	const entitlements = resolveEntitlements(subscription);
+	return { uid, entitlements };
+});
 const { INDIVIDUAL_PLANS, TEAM_PLANS, CATALOGUE_VERSION, validatePlanId, catalogue } =
 	require("./subscription_catalogue");
 
