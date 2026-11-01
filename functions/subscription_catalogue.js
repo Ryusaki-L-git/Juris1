@@ -52,9 +52,13 @@ function catalogue() {
 		individual: INDIVIDUAL_PLANS,
 		team: TEAM_PLANS,
 		annualBillingEnabled: true,
-		allowanceRolloverPolicy: "unset",
-		purchasedTokenTreatment: "unset",
-		jurisCreditExpiryPolicy: "unset",
+	cloudStorageCancellationNoticeDays: 10,
+	failedRenewalGraceDays: 7,
+	downgradeEffective: "next_billing_cycle",
+	upgradeEffective: "immediate",
+		allowanceRolloverPolicy: "indefinite",
+		purchasedTokenTreatment: "never_expire",
+		jurisCreditExpiryPolicy: "never_expire",
 	};
 }
 

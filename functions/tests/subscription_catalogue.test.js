@@ -61,5 +61,9 @@ test("catalogue version and policy flags", () => {
 	const c = catalogue();
 	assert.equal(c.version, "v2-2026-10");
 	assert.equal(c.annualBillingEnabled, true);
-	assert.equal(c.allowanceRolloverPolicy, "unset");
+	assert.equal(c.allowanceRolloverPolicy, "indefinite");
+	assert.equal(c.purchasedTokenTreatment, "never_expire");
+	assert.equal(c.jurisCreditExpiryPolicy, "never_expire");
+	assert.equal(c.cloudStorageCancellationNoticeDays, 10);
+	assert.equal(c.failedRenewalGraceDays, 7);
 });
