@@ -1228,8 +1228,17 @@ exports.adminRestoreAccount = onCall({ cors: true }, async (request) => {
 
 exports.adminListAuditLog = onCall({ cors: true }, async (request) => {
 	requireOwner(request);
-	const snap = await db.collection("admin_audit_log").orderBy("at", "desc").limit(100).get();
-	return { entries: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
+	const { limit: rawLimit, cursor } = request.data || {};
+	const limit = Math.min(Math.max(Number(rawLimit) || 50, 1), 200);
+	let q = db.collection("admin_audit_log").orderBy("at", "desc").limit(limit);
+	if (cursor && typeof cursor === "string") {
+		const cursorDoc = await db.collection("admin_audit_log").doc(cursor).get();
+		if (cursorDoc.exists) q = q.startAfter(cursorDoc);
+	}
+	const snap = await q.get();
+	const entries = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+	const nextCursor = snap.docs.length === limit ? snap.docs[snap.docs.length - 1].id : null;
+	return { entries, nextCursor, hasMore: nextCursor !== null };
 });
 
 
@@ -1267,10 +1276,21 @@ exports.checkAccountRestriction = onCall({ cors: true }, async (request) => {
 
 exports.adminListAccountRestrictions = onCall({ cors: true }, async (request) => {
 	requireOwner(request);
-	const { uid } = request.data || {};
-	let q = db.collection("account_restrictions").orderBy("createdAt", "desc").limit(100);
-	if (uid && typeof uid === "string") q = db.collection("account_restrictions").where("uid", "==", uid).orderBy("createdAt", "desc").limit(100);
+	const { uid, limit: rawLimit, cursor } = request.data || {};
+	const limit = Math.min(Math.max(Number(rawLimit) || 50, 1), 200);
+	let q;
+	if (uid && typeof uid === "string") {
+		q = db.collection("account_restrictions").where("uid", "==", uid).orderBy("createdAt", "desc").limit(limit);
+	} else {
+		q = db.collection("account_restrictions").orderBy("createdAt", "desc").limit(limit);
+	}
+	if (cursor && typeof cursor === "string") {
+		const cursorDoc = await db.collection("account_restrictions").doc(cursor).get();
+		if (cursorDoc.exists) q = q.startAfter(cursorDoc);
+	}
 	const snap = await q.get();
-	return { restrictions: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
+	const restrictions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+	const nextCursor = snap.docs.length === limit ? snap.docs[snap.docs.length - 1].id : null;
+	return { restrictions, nextCursor, hasMore: nextCursor !== null };
 });
 
