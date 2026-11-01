@@ -674,6 +674,7 @@ exports.getMyEntitlements = onCall({ cors: true }, async (request) => {
 		throw new HttpsError("unauthenticated", "Sign in required.");
 	}
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const snap = await db.collection("subscriptions").doc(uid).get();
 	const subscription = snap.exists ? snap.data() : null;
 	const entitlements = resolveEntitlements(subscription);
@@ -701,6 +702,7 @@ exports.getMySubscription = onCall({ cors: true }, async (request) => {
 		throw new HttpsError("unauthenticated", "Sign in required.");
 	}
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const snap = await db.collection("subscriptions").doc(uid).get();
 	if (!snap.exists) {
 		return { uid, subscription: null };
@@ -769,6 +771,7 @@ exports.submitIndividualQuoteRequest = onCall({ cors: true }, async (request) =>
 exports.submitChamberQuoteRequest = onCall({ cors: true }, async (request) => {
 	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const v = validateChamberRequest(request.data || {});
 	if (!v.ok) throw new HttpsError("invalid-argument", v.errors.join(","));
 	const ref = db.collection("quotations").doc();
@@ -798,6 +801,7 @@ exports.submitChamberQuoteRequest = onCall({ cors: true }, async (request) => {
 exports.submitEnterpriseEnquiry = onCall({ cors: true }, async (request) => {
 	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const v = validateEnterpriseEnquiry(request.data || {});
 	if (!v.ok) throw new HttpsError("invalid-argument", v.errors.join(","));
 	const ref = db.collection("enterprise_enquiries").doc();
@@ -821,6 +825,7 @@ exports.submitEnterpriseEnquiry = onCall({ cors: true }, async (request) => {
 exports.listMyQuotations = onCall({ cors: true }, async (request) => {
 	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const snap = await db.collection("quotations").where("customerUid", "==", uid).orderBy("createdAt", "desc").limit(50).get();
 	return { quotations: snap.docs.map((d) => ({ id: d.id, ...d.data() })) };
 });
@@ -828,6 +833,7 @@ exports.listMyQuotations = onCall({ cors: true }, async (request) => {
 exports.getMyQuotation = onCall({ cors: true }, async (request) => {
 	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const { quoteId } = request.data || {};
 	if (!quoteId || typeof quoteId !== "string") throw new HttpsError("invalid-argument", "quoteId required");
 	const snap = await db.collection("quotations").doc(quoteId).get();
@@ -1037,41 +1043,52 @@ const { onSchedule } = require("firebase-functions/v2/scheduler");
 exports.expireQuotationsScheduled = onSchedule("every 60 minutes", async () => {
 	const now = new Date();
 	const snap = await db.collection("quotations").where("status", "==", "sent").get();
-	const batch = db.batch();
 	let count = 0;
 	for (const docSnap of snap.docs) {
 		const data = docSnap.data();
 		const expiry = data.expiryAt ? (data.expiryAt.toDate ? data.expiryAt.toDate() : new Date(data.expiryAt)) : null;
 		if (expiry && expiry.getTime() < now.getTime()) {
-			batch.update(docSnap.ref, {
-				status: "expired",
-				updatedAt: nowTs(),
-				transitionHistory: (data.transitionHistory || []).concat([{ from: "sent", to: "expired", actorUid: "system", at: nowTs(), reason: "scheduled_expiry" }]),
-			});
-			count++;
+			try {
+				await db.runTransaction(async (txn) => {
+					const fresh = await txn.get(docSnap.ref);
+					if (!fresh.exists || fresh.data().status !== "sent") return;
+					txn.update(docSnap.ref, {
+						status: "expired",
+						updatedAt: nowTs(),
+						transitionHistory: (fresh.data().transitionHistory || []).concat([{ from: "sent", to: "expired", actorUid: "system", at: nowTs(), reason: "scheduled_expiry" }]),
+					});
+				});
+				count++;
+			} catch (e) { /* skip on conflict */ }
 		}
 	}
-	if (count > 0) await batch.commit();
+	if (count > 0) {
+		// audit
+	}
 });
 exports.adminExpireQuotations = onCall({ cors: true }, async (request) => {
 	requireOwner(request);
 	const now = new Date();
 	const snap = await db.collection("quotations").where("status", "==", "sent").get();
-	const batch = db.batch();
 	let count = 0;
 	for (const docSnap of snap.docs) {
 		const data = docSnap.data();
 		const expiry = data.expiryAt ? (data.expiryAt.toDate ? data.expiryAt.toDate() : new Date(data.expiryAt)) : null;
 		if (expiry && expiry.getTime() < now.getTime()) {
-			batch.update(docSnap.ref, {
-				status: "expired",
-				updatedAt: nowTs(),
-				transitionHistory: (data.transitionHistory || []).concat([{ from: "sent", to: "expired", actorUid: request.auth.uid, at: nowTs(), reason: "admin_expire" }]),
-			});
-			count++;
+			try {
+				await db.runTransaction(async (txn) => {
+					const fresh = await txn.get(docSnap.ref);
+					if (!fresh.exists || fresh.data().status !== "sent") return;
+					txn.update(docSnap.ref, {
+						status: "expired",
+						updatedAt: nowTs(),
+						transitionHistory: (fresh.data().transitionHistory || []).concat([{ from: "sent", to: "expired", actorUid: request.auth.uid, at: nowTs(), reason: "admin_expire" }]),
+					});
+				});
+				count++;
+			} catch (e) { /* skip on conflict */ }
 		}
 	}
-	if (count > 0) await batch.commit();
 	await db.collection("admin_audit_log").add({ actorUid: request.auth.uid, action: "expire_quotations", at: nowTs(), details: { count } });
 	return { expired: count };
 });
@@ -1117,6 +1134,7 @@ const { validateCurrency, creditPurchasedBalance, getPurchasedBalance } = requir
 exports.getPurchasedBalances = onCall({ cors: true }, async (request) => {
 	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
 	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
 	const caseTokens = await getPurchasedBalance(db, uid, "case_tokens");
 	const jurisCredits = await getPurchasedBalance(db, uid, "juris_credits");
 	return { uid, caseTokens, jurisCredits };
