@@ -8,21 +8,21 @@
 const GB = 1024 * 1024 * 1024;
 
 const INDIVIDUAL_PLANS = Object.freeze([
-	{ id: "free", name: "Free", monthlyPricePaise: 0, storageBytes: 0, caseTokens: 0, jurisCredits: 0, members: 1, custom: false },
-	{ id: "starter", name: "Starter", monthlyPricePaise: 29900, storageBytes: 10 * GB, caseTokens: 100, jurisCredits: 50, members: 1, custom: false },
-	{ id: "professional", name: "Professional", monthlyPricePaise: 59900, storageBytes: 20 * GB, caseTokens: 250, jurisCredits: 100, members: 1, custom: false },
-	{ id: "advocate_pro", name: "Advocate Pro", monthlyPricePaise: 99900, storageBytes: 50 * GB, caseTokens: 500, jurisCredits: 200, members: 1, custom: false },
-	{ id: "legend", name: "LEGEND", monthlyPricePaise: 149900, storageBytes: 100 * GB, caseTokens: 800, jurisCredits: 350, members: 1, custom: false },
-	{ id: "custom_individual", name: "Custom Individual", monthlyPricePaise: null, storageBytes: null, caseTokens: null, jurisCredits: null, members: 1, custom: true },
+	{ id: "free", name: "Free", monthlyPricePaise: 0, annualPricePaise: 0, storageBytes: 0, caseTokens: 0, jurisCredits: 0, members: 1, custom: false },
+	{ id: "starter", name: "Starter", monthlyPricePaise: 29900, annualPricePaise: 29900*12 - 10000, storageBytes: 10 * GB, caseTokens: 100, jurisCredits: 50, members: 1, custom: false },
+	{ id: "professional", name: "Professional", monthlyPricePaise: 59900, annualPricePaise: 59900*12 - 10000, storageBytes: 20 * GB, caseTokens: 250, jurisCredits: 100, members: 1, custom: false },
+	{ id: "advocate_pro", name: "Advocate Pro", monthlyPricePaise: 99900, annualPricePaise: 99900*12 - 10000, storageBytes: 50 * GB, caseTokens: 500, jurisCredits: 200, members: 1, custom: false },
+	{ id: "legend", name: "LEGEND", monthlyPricePaise: 149900, annualPricePaise: 149900*12 - 10000, storageBytes: 100 * GB, caseTokens: 800, jurisCredits: 350, members: 1, custom: false },
+	{ id: "custom_individual", name: "Custom Individual", monthlyPricePaise: null, annualPricePaise: null, storageBytes: null, caseTokens: null, jurisCredits: null, members: 1, custom: true },
 ]);
 
 const TEAM_PLANS = Object.freeze([
-	{ id: "chamber_mini", name: "Chamber Mini", monthlyPricePaise: 99900, members: 3, storageBytes: 30 * GB, caseTokens: 300, jurisCredits: 100, custom: false },
-	{ id: "chamber_plus", name: "Chamber Plus", monthlyPricePaise: 199900, members: 5, storageBytes: 60 * GB, caseTokens: 750, jurisCredits: 250, custom: false },
-	{ id: "chamber_growth", name: "Chamber Growth", monthlyPricePaise: 399900, members: 10, storageBytes: 150 * GB, caseTokens: 1500, jurisCredits: 500, custom: false },
-	{ id: "chamber_max", name: "Chamber Max", monthlyPricePaise: 799900, members: 25, storageBytes: 500 * GB, caseTokens: 3500, jurisCredits: 1000, custom: false },
-	{ id: "chamber_legion", name: "Chamber LEGION", monthlyPricePaise: 1599900, members: 50, storageBytes: 1024 * GB, caseTokens: 7500, jurisCredits: 2000, custom: false },
-	{ id: "custom_chamber", name: "Custom Chamber", monthlyPricePaise: null, members: null, storageBytes: null, caseTokens: null, jurisCredits: null, custom: true },
+	{ id: "chamber_mini", name: "Chamber Mini", monthlyPricePaise: 99900, annualPricePaise: 99900*12 - 10000, members: 3, storageBytes: 30 * GB, caseTokens: 300, jurisCredits: 100, custom: false },
+	{ id: "chamber_plus", name: "Chamber Plus", monthlyPricePaise: 199900, annualPricePaise: 199900*12 - 10000, members: 5, storageBytes: 60 * GB, caseTokens: 750, jurisCredits: 250, custom: false },
+	{ id: "chamber_growth", name: "Chamber Growth", monthlyPricePaise: 399900, annualPricePaise: 399900*12 - 10000, members: 10, storageBytes: 150 * GB, caseTokens: 1500, jurisCredits: 500, custom: false },
+	{ id: "chamber_max", name: "Chamber Max", monthlyPricePaise: 799900, annualPricePaise: 799900*12 - 10000, members: 25, storageBytes: 500 * GB, caseTokens: 3500, jurisCredits: 1000, custom: false },
+	{ id: "chamber_legion", name: "Chamber LEGION", monthlyPricePaise: 1599900, annualPricePaise: 1599900*12 - 10000, members: 50, storageBytes: 1024 * GB, caseTokens: 7500, jurisCredits: 2000, custom: false },
+	{ id: "custom_chamber", name: "Custom Chamber", monthlyPricePaise: null, annualPricePaise: null, members: null, storageBytes: null, caseTokens: null, jurisCredits: null, custom: true },
 ]);
 
 const CATALOGUE_VERSION = "v2-2026-10";
@@ -51,7 +51,7 @@ function catalogue() {
 		version: CATALOGUE_VERSION,
 		individual: INDIVIDUAL_PLANS,
 		team: TEAM_PLANS,
-		annualBillingEnabled: false,
+		annualBillingEnabled: true,
 		allowanceRolloverPolicy: "unset",
 		purchasedTokenTreatment: "unset",
 		jurisCreditExpiryPolicy: "unset",

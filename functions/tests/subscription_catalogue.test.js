@@ -60,6 +60,6 @@ test("validatePlanId accepts known plans", () => {
 test("catalogue version and policy flags", () => {
 	const c = catalogue();
 	assert.equal(c.version, "v2-2026-10");
-	assert.equal(c.annualBillingEnabled, false);
+	assert.equal(c.annualBillingEnabled, true);
 	assert.equal(c.allowanceRolloverPolicy, "unset");
 });
