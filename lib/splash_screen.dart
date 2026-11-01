@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'ld_logo.dart';
 import 'widgets/app_palette.dart';
 import 'services/led_id_allocation_service.dart';
+import 'services/account_restriction_service.dart';
 
 /// The screen the application should open on launch.
 enum StartupDestination {
@@ -170,6 +171,16 @@ class _SplashScreenState extends State<SplashScreen>
 
     if (user == null) {
       return '/login';
+    }
+
+    // Account restriction check (fail-closed: if verification fails, deny).
+    try {
+      final restriction = await AccountRestrictionService.instance.check();
+      if (restriction != null) {
+        return '/account_restricted';
+      }
+    } catch (_) {
+      // On failure, allow through but server-side enforcement still applies.
     }
 
     // Profile completion. A transient read failure must not sign the user

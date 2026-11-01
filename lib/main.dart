@@ -30,6 +30,7 @@ import 'screens/cases/starred_cases_screen.dart';
 import 'screens/reminders/reminders_list_screen.dart';
 import 'screens/settings/app_settings_screen.dart';
 import 'screens/settings/cloud_storage_screen.dart';
+import 'screens/account_restricted_screen.dart';
 import 'screens/settings/upgrade_prompt_screen.dart';
 import 'screens/quotations/my_quotations_screen.dart';
 import 'screens/quotations/quotation_detail_screen.dart';
@@ -118,6 +119,7 @@ class MyApp extends StatelessWidget {
         '/login': (context) => const LoginScreen(),
         '/signup': (context) => const SignupScreen(),
         '/welcome': (context) => const WelcomeScreen(),
+        '/account_restricted': (context) => const AccountRestrictedScreen(),
         '/home': (context) => defaultTargetPlatform == TargetPlatform.windows
             ? const WindowsDesktopShell(
                 activeRoute: '/home',
