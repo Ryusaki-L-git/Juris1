@@ -548,7 +548,7 @@ exports.transferCaseToAdvocate = onCall(
 			throw new HttpsError("unauthenticated", "Sign in to transfer a case.");
 		}
 		const sourceUid = request.auth.uid;
-		const caseId = validateCaseId(request.data?.caseId);
+		await requireNotRestricted(sourceUid);
 		const targetUid =
 			typeof request.data?.targetLawyerId === "string"
 				? request.data.targetLawyerId.trim()
@@ -1292,5 +1292,39 @@ exports.adminListAccountRestrictions = onCall({ cors: true }, async (request) =>
 	const restrictions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
 	const nextCursor = snap.docs.length === limit ? snap.docs[snap.docs.length - 1].id : null;
 	return { restrictions, nextCursor, hasMore: nextCursor !== null };
+});
+
+
+const { NOTIFICATION_TYPES, sendNotification, listNotifications, markRead } = require("./notifications");
+
+exports.listMyNotifications = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	await requireNotRestricted(uid);
+	const items = await listNotifications(db, uid, 50);
+	return { notifications: items };
+});
+
+exports.markNotificationRead = onCall({ cors: true }, async (request) => {
+	if (!request.auth || !request.auth.uid) throw new HttpsError("unauthenticated", "Sign in required.");
+	const uid = request.auth.uid;
+	const { notificationId } = request.data || {};
+	if (!notificationId || typeof notificationId !== "string") throw new HttpsError("invalid-argument", "notificationId required");
+	try {
+		await markRead(db, uid, notificationId);
+	} catch (e) {
+		throw new HttpsError("permission-denied", e.message);
+	}
+	return { ok: true };
+});
+
+exports.adminSendNotification = onCall({ cors: true }, async (request) => {
+	requireOwner(request);
+	const { recipientUid, type, title, body, metadata, idempotencyKey } = request.data || {};
+	if (!recipientUid || typeof recipientUid !== "string") throw new HttpsError("invalid-argument", "recipientUid required");
+	const key = idempotencyKey || ("admin-" + request.auth.uid + "-" + Date.now());
+	const result = await sendNotification(db, { recipientUid, type, title, body, metadata, idempotencyKey: key, actorUid: request.auth.uid });
+	await db.collection("admin_audit_log").add({ actorUid: request.auth.uid, action: "send_notification", targetId: recipientUid, at: nowTs(), details: { type, notificationId: result.notificationId, created: result.created } });
+	return result;
 });
 

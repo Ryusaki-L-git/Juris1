@@ -487,6 +487,11 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    match /notifications/{notificationId} {
+      allow read: if signedIn() && resource.data.recipientUid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
     // Everything not explicitly listed above is denied by default.
   }
 }
