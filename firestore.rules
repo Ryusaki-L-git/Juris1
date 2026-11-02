@@ -98,7 +98,14 @@ service cloud.firestore {
         ]);
     }
 
+    function caseOwnerUid(data) {
+      return data.ownerUid is string ? data.ownerUid : data.userId;
+    }
+
     function caseStorageAllowed(data, ownerUid) {
+      // Full case data is permitted only when the canonical case owner has
+      // an active cloud subscription. Otherwise, only the owner's minimal
+      // CNR-only record is allowed.
       return cloudSubscriber(ownerUid)
         || (ownerUid == request.auth.uid && cnrOnlyCase(data));
     }
@@ -228,7 +235,9 @@ service cloud.firestore {
 
       allow update: if signedIn()
         && caseIdentityUnchanged(resource.data, request.resource.data)
-        && caseStorageAllowed(request.resource.data, request.auth.uid)
+        // Check the subscription belonging to the case owner, not the
+        // currently authenticated editor (who may be a team assignee).
+        && caseStorageAllowed(request.resource.data, caseOwnerUid(resource.data))
         && request.resource.data.cuid is string
         && request.resource.data.cuid.matches('^[A-Z0-9]{16}$')
         && request.resource.data.cnrNumber == request.resource.data.cuid
@@ -382,7 +391,12 @@ service cloud.firestore {
           )
           && request.resource.data.userId == memberId
           && request.resource.data.teamId == teamId
-          && request.resource.data.isActive == true;
+          && request.resource.data.isActive == true
+          && request.resource.data.role in ['owner', 'leader', 'member']
+          && (
+            request.resource.data.role != 'owner'
+            || teamOwner(teamId, request.auth.uid)
+          );
 
         allow update: if signedIn()
           && (
@@ -416,7 +430,10 @@ service cloud.firestore {
         allow read: if activeMember(teamId, request.auth.uid);
         allow create: if teamManager(teamId, request.auth.uid)
           && request.resource.data.teamId == teamId;
-        allow update, delete: if teamManager(teamId, request.auth.uid)
+        allow update: if teamManager(teamId, request.auth.uid)
+          && resource.data.teamId == teamId
+          && request.resource.data.teamId == resource.data.teamId;
+        allow delete: if teamManager(teamId, request.auth.uid)
           && resource.data.teamId == teamId;
       }
 
